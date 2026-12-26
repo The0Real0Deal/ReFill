@@ -1,0 +1,27 @@
+# Vercel & Environment Secrets
+.vercel
+.env
+.env.*
+!.env.example
+
+# Python / Virtualenvs / PyInstaller Artifacts
+.venv/
+venv/
+__pycache__/
+.ruff_cache/
+*.py[cod]
+build/
+build_v2/
+dist/
+payload/
+*.log
+*.dat
+
+# Local Private License / Tracking Folders
+LemonS_Codes/
+מעקבים/
+node_modules/
+unsigned-staging/
+signed-output/
+release-assets/
+*.tmp

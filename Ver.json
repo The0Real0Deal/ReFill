@@ -1,0 +1,7 @@
+{
+  "version": "2.0.0",
+  "url": "https://pub-1cd9a3f7c61c454f9afca7f16e3a68d9.r2.dev/ReFill.exe",
+  "sha256": "4084f53d2c67ae879fcf5c2ae6d9dda6b4ea1611f3a96594a6b05159ffa57907",
+  "mandatory": false,
+  "changelog": "Version 2.0.0 - Hardware-ID zero-friction freemium model (12 free edits), secure licensing with Polar.sh, zero local token exposure, and memory/performance optimizations."
+}

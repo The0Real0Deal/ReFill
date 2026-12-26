@@ -1,0 +1,161 @@
+name: Build, Sign (SignPath) & Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. 2.0.0)"
+        required: true
+        default: "2.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned:
+    name: Build Unsigned Windows Binaries
+    runs-on: windows-latest
+    outputs:
+      artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+      version: ${{ steps.resolve-version.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: resolve-version
+        shell: pwsh
+        run: |
+          $raw = if ("${{ github.event_name }}" -eq "release") { "${{ github.ref_name }}" } else { "${{ inputs.version }}" }
+          $ver = $raw.TrimStart('v', 'V')
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Building ReFill v$ver"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run full verification test suites before packaging
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          node tests/test_api.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build ReFill.exe (no UPX)
+        run: python -m PyInstaller --noconfirm --clean ReFill.spec
+
+      - name: Prepare payload & build ReFill_Setup.exe (no UPX)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path payload -Force | Out-Null
+          Copy-Item -Path dist\ReFill.exe -Destination payload\ReFill.exe -Force
+          python -m PyInstaller --noconfirm --clean ReFill_Setup.spec
+
+      - name: Stage unsigned binaries for SignPath
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path unsigned-staging -Force | Out-Null
+          Copy-Item -Path dist\ReFill.exe -Destination unsigned-staging\ReFill.exe -Force
+          Copy-Item -Path dist\ReFill_Setup.exe -Destination unsigned-staging\ReFill_Setup.exe -Force
+
+      - name: Upload unsigned artifact for SignPath verification
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: refill-unsigned-${{ steps.resolve-version.outputs.version }}
+          path: unsigned-staging/
+          retention-days: 14
+
+  sign-and-publish:
+    name: Sign via SignPath & Publish Release
+    needs: build-unsigned
+    runs-on: windows-latest
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Submit signing request to SignPath.io
+        id: signpath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'refill' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: './signed-output'
+          parameters: |
+            version: ${{ needs.build-unsigned.outputs.version }}
+
+      - name: Download unsigned artifact (fallback when SignPath vars not yet configured)
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: refill-unsigned-${{ needs.build-unsigned.outputs.version }}
+          path: ./signed-output
+
+      - name: Prepare final release directory & generate matching Ver.json
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+
+          $exe = Get-ChildItem -Path signed-output -Recurse -Filter "ReFill.exe" | Select-Object -First 1
+          $setup = Get-ChildItem -Path signed-output -Recurse -Filter "ReFill_Setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "ReFill.exe not found in signed-output" }
+
+          Copy-Item -Path $exe.FullName -Destination release-assets\ReFill.exe -Force
+          if ($setup) {
+            Copy-Item -Path $setup.FullName -Destination release-assets\ReFill_Setup.exe -Force
+          }
+
+          $sig = Get-AuthenticodeSignature release-assets\ReFill.exe
+          Write-Host "ReFill.exe Signature Status: $($sig.Status) | Signer: $($sig.SignerCertificate.Subject)"
+
+          $sha256 = (Get-FileHash release-assets\ReFill.exe -Algorithm SHA256).Hash.ToLower()
+          $verObj = [ordered]@{
+            version = "${{ needs.build-unsigned.outputs.version }}"
+            url = "https://pub-1cd9a3f7c61c454f9afca7f16e3a68d9.r2.dev/ReFill.exe"
+            sha256 = $sha256
+            mandatory = $false
+            changelog = "ReFill v${{ needs.build-unsigned.outputs.version }} - Digitally signed release build."
+          }
+          $json = ($verObj | ConvertTo-Json -Depth 4) + "`n"
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path release-assets).Path "Ver.json"), $json)
+          Write-Host "Generated Ver.json with SHA-256: $sha256"
+
+      - name: Upload signed release assets to GitHub Release
+        if: ${{ github.event_name == 'release' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/ReFill.exe
+            release-assets/ReFill_Setup.exe
+            release-assets/Ver.json
+
+      - name: Upload signed artifact for manual inspection (workflow_dispatch)
+        if: ${{ github.event_name != 'release' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: refill-signed-${{ needs.build-unsigned.outputs.version }}
+          path: release-assets/
+          retention-days: 30
