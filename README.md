@@ -10,8 +10,8 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 * **Signing Scope:** Official Windows binaries (`ReFill.exe` and `ReFill_Setup.exe`) are built strictly on GitHub-hosted `windows-latest` runners from the `main` branch and tagged releases via [`.github/workflows/release-and-sign.yml`](.github/workflows/release-and-sign.yml), then submitted to SignPath.io for signing.
 * **Team Roles:**
-  * **Committers & Reviewers:** Project maintainer (repository owner).
-  * **Approvers:** Project maintainer (manual approval required in SignPath before release certificates sign any artifact).
+  * **Committers & Reviewers:** [@The0Real0Deal](https://github.com/The0Real0Deal) (project maintainer).
+  * **Approvers:** [@The0Real0Deal](https://github.com/The0Real0Deal) (manual approval required in SignPath before release certificates sign any artifact).
 * **Privacy Statement:** Full documents (PDFs and images) are processed and saved strictly on the user's computer and are never uploaded in full to any server. Network requests are made only when explicitly triggered by the user or application lifecycle (optional encrypted selection crop for AI text/font matching, license verification via Polar.sh, update check via Cloudflare R2, and anonymized usage telemetry). See our full [Privacy Policy](https://refill-website-one.vercel.app/privacy).
 
 ---
